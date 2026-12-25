@@ -1,15 +1,27 @@
-from .core import encode, decode, DEFAULT_LANG
+from __future__ import annotations
+
+import importlib.metadata
+
+from .core import DEFAULT_LANG, decode, encode, get_mapping, supported_languages
 from .exceptions import (
-    MorseCodeError,
     LanguageNotFoundError,
+    MorseCodeError,
     UnknownCharacterError,
     UnknownMorseCodeError,
 )
 
+try:
+    __version__ = importlib.metadata.version("morsecode-handler")
+except importlib.metadata.PackageNotFoundError:
+    __version__ = "0.2.0"
+
 __all__ = [
+    "__version__",
+    "DEFAULT_LANG",
     "encode",
     "decode",
-    "DEFAULT_LANG",
+    "supported_languages",
+    "get_mapping",
     "MorseCodeError",
     "LanguageNotFoundError",
     "UnknownCharacterError",

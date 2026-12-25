@@ -2,11 +2,15 @@
 Core encode/decode functions for the morsecode_handler package.
 
 Public functions:
-- encode(text, language="EN", *, strict=True, unknown="?", uppercase=None)
-- decode(morse, language="EN", *, strict=True, unknown="?", uppercase=None)
+- encode(text, language="EN", *, strict=True, unknown="?", uppercase=None,
+         letter_sep=" ", word_sep="/")
+- decode(morse, language="EN", *, strict=True, unknown="?", uppercase=None,
+         letter_sep=" ", word_sep="/")
+- supported_languages()
+- get_mapping(language="EN")
 
-Language keys follow ISO 2-letter codes (e.g., 'EN').
-We avoid duplicating digits/space in every language by using a COMMON section.
+Language keys follow ISO 639-1 two-letter codes (e.g., 'EN').
+Shared digits, punctuation, and word space live in the COMMON section.
 """
 
 from __future__ import annotations
@@ -14,7 +18,10 @@ from __future__ import annotations
 import functools
 import importlib.resources
 import json
-from typing import Dict, List, Optional
+import types
+import unicodedata
+from collections.abc import Mapping
+from typing import cast
 
 from .exceptions import (
     LanguageNotFoundError,
@@ -25,162 +32,281 @@ from .exceptions import (
 DEFAULT_LANG = "EN"
 _COMMON_KEY = "COMMON"
 
-_RAW: Optional[Dict[str, Dict[str, str]]] = None
+_RAW: dict[str, dict[str, str]] | None = None
+
+_SPECIAL_UPPER: dict[str, str] = {
+    "ß": "ẞ",
+    "ΐ": "Ϊ",
+    "ΰ": "Ϋ",
+}
+
+_CHOSEONG = (
+    "ㄱ",
+    "ㄲ",
+    "ㄴ",
+    "ㄷ",
+    "ㄸ",
+    "ㄹ",
+    "ㅁ",
+    "ㅂ",
+    "ㅃ",
+    "ㅅ",
+    "ㅆ",
+    "ㅇ",
+    "ㅈ",
+    "ㅉ",
+    "ㅊ",
+    "ㅋ",
+    "ㅌ",
+    "ㅍ",
+    "ㅎ",
+)
+_JUNGSEONG = (
+    "ㅏ",
+    "ㅐ",
+    "ㅑ",
+    "ㅒ",
+    "ㅓ",
+    "ㅔ",
+    "ㅕ",
+    "ㅖ",
+    "ㅗ",
+    "ㅘ",
+    "ㅙ",
+    "ㅚ",
+    "ㅛ",
+    "ㅜ",
+    "ㅝ",
+    "ㅞ",
+    "ㅟ",
+    "ㅠ",
+    "ㅡ",
+    "ㅢ",
+    "ㅣ",
+)
+_JONGSEONG = (
+    "",
+    "ㄱ",
+    "ㄲ",
+    "ㄳ",
+    "ㄴ",
+    "ㄵ",
+    "ㄶ",
+    "ㄷ",
+    "ㄹ",
+    "ㄺ",
+    "ㄻ",
+    "ㄼ",
+    "ㄽ",
+    "ㄾ",
+    "ㄿ",
+    "ㅀ",
+    "ㅁ",
+    "ㅂ",
+    "ㅄ",
+    "ㅅ",
+    "ㅆ",
+    "ㅇ",
+    "ㅈ",
+    "ㅊ",
+    "ㅋ",
+    "ㅌ",
+    "ㅍ",
+    "ㅎ",
+)
+_COMPOUND_JAMO: dict[str, str] = {
+    "ㄲ": "ㄱㄱ",
+    "ㄸ": "ㄷㄷ",
+    "ㅃ": "ㅂㅂ",
+    "ㅆ": "ㅅㅅ",
+    "ㅉ": "ㅈㅈ",
+    "ㄳ": "ㄱㅅ",
+    "ㄵ": "ㄴㅈ",
+    "ㄶ": "ㄴㅎ",
+    "ㄺ": "ㄹㄱ",
+    "ㄻ": "ㄹㅁ",
+    "ㄼ": "ㄹㅂ",
+    "ㄽ": "ㄹㅅ",
+    "ㄾ": "ㄹㅌ",
+    "ㄿ": "ㄹㅍ",
+    "ㅀ": "ㄹㅎ",
+    "ㅄ": "ㅂㅅ",
+    "ㅒ": "ㅑㅣ",
+    "ㅖ": "ㅕㅣ",
+    "ㅘ": "ㅗㅏ",
+    "ㅙ": "ㅗㅐ",
+    "ㅚ": "ㅗㅣ",
+    "ㅝ": "ㅜㅓ",
+    "ㅞ": "ㅜㅔ",
+    "ㅟ": "ㅜㅣ",
+    "ㅢ": "ㅡㅣ",
+}
 
 
-def _load_data() -> Dict[str, Dict[str, str]]:
-    """Lazy-load the morse mapping JSON data."""
+def _load_data() -> dict[str, dict[str, str]]:
+    """Lazy-load the Morse mapping JSON data."""
     global _RAW
     if _RAW is not None:
         return _RAW
 
     try:
-        # For Python 3.9+, use importlib.resources.files
-        if hasattr(importlib.resources, "files"):
-            data_str = (
-                importlib.resources.files("morsecode_handler")
-                .joinpath("data/morsecode_handler.json")
-                .read_text(encoding="utf-8")
-            )
-        else:
-            # Fallback for Python < 3.9 (e.g., 3.7, 3.8)
-            data_str = importlib.resources.read_text(
-                "morsecode_handler.data", "morsecode_handler.json", encoding="utf-8"  # noqa: E501
-            )
-
-        _RAW = (
-            json.load(lambda _=None: None) if False else json.loads(data_str)
-        )  # type checker trick / loads
-
+        data_str = (
+            importlib.resources.files("morsecode_handler")
+            .joinpath("data/morsecode_handler.json")
+            .read_text(encoding="utf-8")
+        )
+        parsed = json.loads(data_str)
     except Exception as e:
-        raise RuntimeError(f"Failed to load morsecode_handler.json: {e}")
+        raise RuntimeError(f"Failed to load morsecode_handler.json: {e}") from e
 
-    # Validate required sections
-    if DEFAULT_LANG not in _RAW:
-        raise RuntimeError(f"morsecode_handler.json must contain an '{DEFAULT_LANG}' base mapping.")  # noqa: E501
-    if _COMMON_KEY not in _RAW:
+    if not isinstance(parsed, dict):
+        raise RuntimeError("morsecode_handler.json must contain a top-level object.")
+
+    raw = cast(dict[str, dict[str, str]], parsed)
+
+    if DEFAULT_LANG not in raw:
+        raise RuntimeError(f"morsecode_handler.json must contain an '{DEFAULT_LANG}' base mapping.")
+    if _COMMON_KEY not in raw:
         raise RuntimeError(
-            f"morsecode_handler.json must contain a '{_COMMON_KEY}' "
-            "mapping for digits/space."
+            f"morsecode_handler.json must contain a '{_COMMON_KEY}' mapping for digits/space."
         )
 
+    _RAW = raw
     return _RAW
 
 
 def _normalize_lang(lang: str) -> str:
-    """Normalize a language ID to uppercase two-letter form (e.g., 'en' -> 'EN')."""  # noqa: E501
-    return lang.upper()
+    """Normalize a language ID to stripped uppercase form (e.g., ' en ' -> 'EN')."""
+    return lang.strip().upper()
 
 
-def _get_language_overrides(language: str) -> Dict[str, str]:
-    """
-    Return the override dict for the selected language code.
+def supported_languages() -> tuple[str, ...]:
+    """Return a sorted tuple of all supported ISO 639-1 language codes."""
+    raw_data = _load_data()
+    return tuple(sorted(k for k in raw_data if k != _COMMON_KEY))
+
+
+def _get_language_overrides(lang_norm: str) -> dict[str, str]:
+    """Return the override dict for a normalized language code.
 
     Raises:
-        LanguageNotFoundError: if language code not available and not 'EN'.
+        LanguageNotFoundError: If the language code is not available.
     """
     raw_data = _load_data()
-    key = _normalize_lang(language)
-    if key == DEFAULT_LANG:
+    if lang_norm == DEFAULT_LANG:
         return {}
-    if key not in raw_data:
-        raise LanguageNotFoundError(
-            key,
-            available=[k for k in raw_data.keys() if k not in (_COMMON_KEY,)]
-        )
-    return raw_data[key]
+    if lang_norm == _COMMON_KEY or lang_norm not in raw_data:
+        raise LanguageNotFoundError(lang_norm, available=supported_languages())
+    return raw_data[lang_norm]
 
 
-@functools.lru_cache(maxsize=None)
-def _merge_language_dict(language: str) -> Dict[str, str]:
-    """
-    Merge EN base letters + language overrides + COMMON digits/space.
+def _single_char_upper(ch: str) -> str:
+    """Uppercase a character only when the result remains a single code point."""
+    upper = ch.upper()
+    return upper if len(upper) == 1 else ch
 
-    The result contains:
-      - A–Z from EN
-      - Any diacritics/overrides from the selected language
-      - Digits/space from COMMON
-    """
+
+@functools.lru_cache(maxsize=64)
+def _merge_language_dict_cached(lang_norm: str) -> Mapping[str, str]:
+    """Merge EN base letters, language overrides, and COMMON entries into an immutable map."""
     raw_data = _load_data()
-    base = dict(raw_data[DEFAULT_LANG])  # letters A–Z
-    overrides = _get_language_overrides(language)  # diacritics etc.
-    common = raw_data[_COMMON_KEY]  # digits/space
+    base = raw_data[DEFAULT_LANG]
+    overrides = _get_language_overrides(lang_norm)
+    common = raw_data[_COMMON_KEY]
 
-    merged: Dict[str, str] = {}
+    merged: dict[str, str] = {}
+    for section in (base, overrides, common):
+        for k, v in section.items():
+            merged[_single_char_upper(k)] = v
 
-    # Ensure all baseline and override keys are uppercase
-    # to match encode text lookup.
-    for k, v in base.items():
-        merged[k.upper()] = v
-    for k, v in overrides.items():
-        merged[k.upper()] = v
-    for k, v in common.items():
-        merged[k.upper()] = v
-
-    return merged
+    return types.MappingProxyType(merged)
 
 
-@functools.lru_cache(maxsize=None)
-def _build_reverse_pref_cached(language: str) -> Dict[str, str]:
+def get_mapping(language: str = DEFAULT_LANG) -> Mapping[str, str]:
+    """Return an immutable character-to-Morse mapping for the given language.
+
+    Raises:
+        LanguageNotFoundError: If the language code is not available.
     """
-    Cached wrapper to build reverse map for a given language.
-    """
-    merged = _merge_language_dict(language)
-    overrides = _get_language_overrides(language)
-    return _build_reverse_pref_internal(merged, overrides)
+    return _merge_language_dict_cached(_normalize_lang(language))
 
 
 def _build_reverse_pref_internal(
-    merged: Dict[str, str], overrides: Dict[str, str]
-) -> Dict[str, str]:
-    """
-    Build a reverse map (morse -> char) with a language-aware preference order.
+    merged: Mapping[str, str],
+    overrides: Mapping[str, str],
+) -> Mapping[str, str]:
+    """Build an immutable reverse map (morse -> char) with script-aware preference order.
 
-    - If the selected language appears to use a non-ASCII script (e.g., Arabic,
-      Russian),  # noqa: E501
-      prefer its override characters first so collisions resolve to that script.
-      # noqa: E501
-    - Otherwise (Latin-script languages), prefer ASCII A–Z first (status quo).
+    Non-Latin script languages (e.g., RU, UK, AR, HE, EL, KO) prefer their script
+    override characters before ASCII A-Z so collisions resolve within the script.
+    Latin-script languages (including DE with 'ẞ' and RO with 'Ș'/'Ț') prefer ASCII A-Z.
     """
     raw_data = _load_data()
-    rev: Dict[str, str] = {}
+    rev: dict[str, str] = {}
 
-    # Heuristic: if any override key is non-Latin
-    # (e.g., Cyrillic > 1000, Arabic > 1500), treat as non-Latin script.
-    # Latin diacritics are generally < 500.
-    non_ascii_script = any(ord(k) > 500 for k in overrides.keys())
+    non_latin_script = bool(overrides) and any(
+        not unicodedata.name(k, "LATIN").startswith("LATIN") for k in overrides
+    )
 
     def insert_chars(chars: list[str]) -> None:
         for ch in chars:
-            morse = merged.get(ch.upper())
+            if ch == " ":
+                continue
+            key = _single_char_upper(ch)
+            morse = merged.get(key)
             if morse:
-                rev.setdefault(morse, ch.upper())
+                rev.setdefault(morse, key)
 
-    ascii_AZ = [chr(cp) for cp in range(ord("A"), ord("Z") + 1)]
-
-    # Cast dict_keys to list so the loop interprets characters correctly
+    ascii_az = [chr(cp) for cp in range(ord("A"), ord("Z") + 1)]
     lang_overrides = list(overrides.keys())
     common_keys = list(raw_data[_COMMON_KEY].keys())
 
-    if non_ascii_script:
-        # 1) Prefer language-specific overrides (e.g., Arabic/Russian letters)
+    if non_latin_script:
         insert_chars(lang_overrides)
-        # 2) Then ASCII A–Z (useful if input mixes scripts)
-        insert_chars(ascii_AZ)
+        insert_chars(ascii_az)
     else:
-        # Latin languages: keep original behavior (prefer ASCII A–Z)
-        insert_chars(ascii_AZ)
+        insert_chars(ascii_az)
         insert_chars(lang_overrides)
 
-    # 3) Digits & space from COMMON
     insert_chars(common_keys)
 
-    # 4) Any remaining keys (backfill)
     for ch, morse in merged.items():
-        if morse not in rev:
-            rev[morse] = ch.upper()
+        if ch != " " and morse not in rev:
+            rev[morse] = ch
 
-    return rev
+    return types.MappingProxyType(rev)
+
+
+@functools.lru_cache(maxsize=64)
+def _build_reverse_pref_cached(lang_norm: str) -> Mapping[str, str]:
+    """Cached builder for the reverse Morse-to-character map."""
+    merged = _merge_language_dict_cached(lang_norm)
+    overrides = _get_language_overrides(lang_norm)
+    return _build_reverse_pref_internal(merged, overrides)
+
+
+def _decompose_hangul_char(ch: str) -> str:
+    """Decompose a precomposed Hangul syllable or compound Jamo into SKATS Jamo."""
+    cp = ord(ch)
+    if 0xAC00 <= cp <= 0xD7A3:
+        offset = cp - 0xAC00
+        cho = _CHOSEONG[offset // 588]
+        jung = _JUNGSEONG[(offset % 588) // 28]
+        jong = _JONGSEONG[offset % 28]
+        parts = cho + jung + jong
+    else:
+        parts = ch
+    return "".join(_COMPOUND_JAMO.get(c, c) for c in parts)
+
+
+def _validate_separators(letter_sep: str, word_sep: str) -> None:
+    """Validate letter and word separators."""
+    if not letter_sep:
+        raise ValueError("letter_sep must be non-empty.")
+    if not word_sep:
+        raise ValueError("word_sep must be non-empty.")
+    if letter_sep == word_sep:
+        raise ValueError("letter_sep and word_sep must differ.")
 
 
 def encode(
@@ -189,64 +315,93 @@ def encode(
     *,
     strict: bool = True,
     unknown: str = "?",
-    uppercase: Optional[bool] = None,
+    uppercase: bool | None = None,
+    letter_sep: str = " ",
+    word_sep: str = "/",
 ) -> str:
-    """
-    Encode plain text into Morse code.
+    """Encode plain text into Morse code.
 
     Args:
         text: Input text to encode.
-        language: Two-letter language code (default: 'EN').
+        language: Two-letter ISO 639-1 language code (default: 'EN').
         strict: If True, raise UnknownCharacterError for unmapped characters.
-                If False, emit `unknown` for unmapped characters.
-        unknown: Placeholder used when `strict=False` and a character is
-                 unmapped.  # noqa: E501
-        uppercase: If True, force-uppercase text before encoding. If None,
-                   defaults to  # noqa: E501
-                   True when `language` != DEFAULT_LANG, else False.
+            If False, emit ``unknown`` for unmapped characters (empty string skips them).
+        unknown: Placeholder used when ``strict=False`` and a character is unmapped.
+        uppercase: Retained for backward compatibility; encoding matches characters
+            case-insensitively without shifting reported character positions.
+        letter_sep: Separator placed between Morse letters (default: ' ').
+        word_sep: Separator placed between Morse words (default: '/').
 
     Returns:
-        Space-separated Morse string, with '/' between words.
+        Encoded Morse string with words separated by ``word_sep`` and letters by ``letter_sep``.
 
     Raises:
-        LanguageNotFoundError, UnknownCharacterError.
+        LanguageNotFoundError: If ``language`` is not supported.
+        UnknownCharacterError: If ``strict=True`` and an unmapped character is encountered.
+        ValueError: If separators are empty or identical.
     """
+    _ = uppercase
+    _validate_separators(letter_sep, word_sep)
+
     lang_norm = _normalize_lang(language)
-    if uppercase is None:
-        uppercase = lang_norm != DEFAULT_LANG
+    mapping = _merge_language_dict_cached(lang_norm)
 
-    src = text.upper() if uppercase else text
-    mapping = _merge_language_dict(lang_norm)
+    if not unicodedata.is_normalized("NFC", text):
+        text = unicodedata.normalize("NFC", text)
 
-    out: List[str] = []
-    for i, ch in enumerate(src):
-        if ch == " ":
-            out.append(mapping.get(" ", "/"))
+    words: list[list[str]] = []
+    current_word: list[str] = []
+
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            if current_word:
+                words.append(current_word)
+                current_word = []
             continue
 
-        # When not uppercase forced, we need to look up the uppercase version
-        lookup_ch = ch.upper()
-        code = mapping.get(lookup_ch)
+        code = mapping.get(ch)
+        if code is None and ch in _SPECIAL_UPPER:
+            code = mapping.get(_SPECIAL_UPPER[ch])
         if code is None:
-            if strict:
-                raise UnknownCharacterError(ch, i, lang_norm)
-            out.append(unknown)
-        else:
-            out.append(code)
+            upper_ch = ch.upper()
+            if len(upper_ch) == 1:
+                code = mapping.get(upper_ch)
 
-    # Collapse multiple consecutive '/'
-    result: List[str] = []
-    prev_slash = False
-    for tok in out:
-        if tok == "/":
-            if not prev_slash:
-                result.append(tok)
-            prev_slash = True
-        else:
-            result.append(tok)
-            prev_slash = False
+        if code is not None:
+            current_word.append(code)
+            continue
 
-    return " ".join(result)
+        if lang_norm == "KO":
+            jamos = _decompose_hangul_char(ch)
+            if jamos != ch and all(j in mapping for j in jamos):
+                for j in jamos:
+                    current_word.append(mapping[j])
+                continue
+
+        upper_ch = ch.upper()
+        if len(upper_ch) > 1 and all(c in mapping for c in upper_ch):
+            for c in upper_ch:
+                current_word.append(mapping[c])
+            continue
+
+        if strict:
+            raise UnknownCharacterError(ch, i, lang_norm)
+        if unknown != "":
+            current_word.append(unknown)
+
+    if current_word:
+        words.append(current_word)
+
+    if not words:
+        return ""
+
+    encoded_words = [letter_sep.join(w) for w in words]
+    if word_sep.strip() == "" or word_sep.startswith(letter_sep) or word_sep.endswith(letter_sep):
+        joiner = word_sep
+    else:
+        joiner = f"{letter_sep}{word_sep}{letter_sep}"
+
+    return joiner.join(encoded_words)
 
 
 def decode(
@@ -255,58 +410,71 @@ def decode(
     *,
     strict: bool = True,
     unknown: str = "?",
-    uppercase: Optional[bool] = None,
+    uppercase: bool | None = None,
+    letter_sep: str = " ",
+    word_sep: str = "/",
 ) -> str:
-    """
-    Decode Morse code into plain text.
+    """Decode Morse code into plain text.
 
     Args:
-        morse: Morse string; letters separated by spaces, words by '/'.
-        language: Two-letter language code (default: 'EN').
+        morse: Morse string with letters separated by ``letter_sep`` and words by ``word_sep``.
+        language: Two-letter ISO 639-1 language code (default: 'EN').
         strict: If True, raise UnknownMorseCodeError for unmapped tokens.
-                If False, insert `unknown` for unmapped tokens.
-        unknown: Placeholder used when `strict=False` and a token is unmapped.
-        uppercase: If True, force-uppercase the decoded text. If None,
-                   defaults to  # noqa: E501
-                   True when `language` != DEFAULT_LANG, else False.
+            If False, insert ``unknown`` for unmapped tokens (empty string skips them).
+        unknown: Placeholder used when ``strict=False`` and a token is unmapped.
+        uppercase: If False, lowercase decoded characters (leaving ``unknown`` untouched).
+            If True or None, return uppercase characters.
+        letter_sep: Separator expected between Morse letters (default: ' ').
+        word_sep: Separator expected between Morse words (default: '/').
 
     Returns:
-        Decoded plain text (words separated by single spaces).
+        Decoded plain text with words separated by single spaces.
 
     Raises:
-        LanguageNotFoundError, UnknownMorseCodeError.
+        LanguageNotFoundError: If ``language`` is not supported.
+        UnknownMorseCodeError: If ``strict=True`` and an unmapped token is encountered.
+        ValueError: If separators are empty or identical.
     """
-    # Decode Morse code into plain text.
+    _validate_separators(letter_sep, word_sep)
+
     lang_norm = _normalize_lang(language)
-    if uppercase is None:
-        uppercase = lang_norm != DEFAULT_LANG
-
     reverse = _build_reverse_pref_cached(lang_norm)
+    effective_uppercase = True if uppercase is None else uppercase
 
-    tokens = morse.split()
-    out: List[str] = []
+    if not morse or not morse.strip():
+        return ""
 
-    mapping = _merge_language_dict(lang_norm)
-    space_token = mapping.get(" ", "/")
+    word_sep_is_blank = word_sep.strip() == ""
+    raw_word_sep = word_sep if word_sep_is_blank else word_sep.strip()
+    raw_chunks = morse.split(raw_word_sep)
 
-    for idx, tok in enumerate(tokens):
-        if tok == "/" or tok == space_token:
-            out.append(" ")
-            continue
-        ch = reverse.get(tok)
-        if ch is None:
-            if strict:
-                raise UnknownMorseCodeError(tok, idx, lang_norm)
-            out.append(unknown)
+    decoded_words: list[str] = []
+    token_idx = 0
+
+    for chunk_i, chunk in enumerate(raw_chunks):
+        if chunk_i > 0 and not word_sep_is_blank:
+            token_idx += 1
+
+        if letter_sep == " ":
+            tokens = chunk.split()
+        elif letter_sep.strip() == "":
+            tokens = [t for t in chunk.split(letter_sep) if t != ""]
         else:
-            out.append(ch)
+            tokens = [t.strip() for t in chunk.split(letter_sep) if t.strip()]
 
-    # For decode, word separations are preserved as " " and everything else is
-    # joined
-    text = "".join(out)
+        chars: list[str] = []
+        for tok in tokens:
+            ch = reverse.get(tok)
+            if ch is None:
+                if strict:
+                    raise UnknownMorseCodeError(tok, token_idx, lang_norm)
+                if unknown != "":
+                    chars.append(unknown)
+            else:
+                chars.append(ch if effective_uppercase else ch.lower())
+            token_idx += 1
 
-    # We strip extra spaces and capitalize
-    text = " ".join(text.split())
-    if uppercase:
-        text = text.upper()
-    return text
+        if chars:
+            decoded_words.append("".join(chars))
+
+    return " ".join(decoded_words)

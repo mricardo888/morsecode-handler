@@ -1,7 +1,7 @@
 # 📡 Morsecode Handler
 
 Easily **encode and decode Morse code** in Python 🐍.  
-This library is simple, lightweight, and includes both a **Python API** and a **Command-Line Interface (CLI)**.
+This library is lightweight, zero-dependency, typed (`py.typed`), and includes both a **Python API** and a **Command-Line Interface (CLI)**.
 
 ✅ Learn Morse code  
 ✅ Encode secret messages  
@@ -11,11 +11,13 @@ This library is simple, lightweight, and includes both a **Python API** and a **
 
 ## 🚀 Installation
 
-Install from [PyPI](https://pypi.org/project/morsecode/):
+Install from [PyPI](https://pypi.org/project/morsecode-handler/):
 
 ```bash
-pip install morsecode_handler
-````
+pip install morsecode-handler
+```
+
+Requires **Python 3.10+**.
 
 ---
 
@@ -24,52 +26,89 @@ pip install morsecode_handler
 ```python
 import morsecode_handler
 
-# Encode text
-encoded = morsecode_handler.encode("HELLO WORLD")
+# Encode text (supports letters, digits, and all 18 ITU-R M.1677-1 punctuation marks)
+encoded = morsecode_handler.encode("Hello, world!")
 print(encoded)
-# .... . .-.. .-.. --- / .-- --- .-. .-.. -..
+# .... . .-.. .-.. --- --..-- / .-- --- .-. .-.. -.. -.-.--
 
 # Decode Morse back to text
 decoded = morsecode_handler.decode(".... . .-.. .-.. --- / .-- --- .-. .-.. -..")
 print(decoded)
 # HELLO WORLD
+
+# Decode to lowercase
+morsecode_handler.decode(".... . .-.. .-.. ---", uppercase=False)
+# 'hello'
 ```
 
-### Lenient Mode (skip unknown characters)
+### Lenient Mode (replace or skip unknown characters)
 
 ```python
 import morsecode_handler
 
 morsecode_handler.encode("HELLO 🙂", strict=False, unknown="?")
-# .... . .-.. .-.. --- / ?
+# '.... . .-.. .-.. --- / ?'
+
+# Skip unknown characters cleanly
+morsecode_handler.encode("HELLO 🙂 WORLD", strict=False, unknown="")
+# '.... . .-.. .-.. --- / .-- --- .-. .-.. -..'
+```
+
+### Custom Separators
+
+```python
+import morsecode_handler
+
+morsecode_handler.encode("HI YO", word_sep="   ")
+# '.... ..   -.-- ---'
+
+morsecode_handler.decode("....,..,|,-.--,---", letter_sep=",", word_sep="|")
+# 'HI YO'
+```
+
+### Language Introspection
+
+```python
+import morsecode_handler
+
+langs = morsecode_handler.supported_languages()  # sorted tuple of 40 ISO 639-1 codes
+mapping = morsecode_handler.get_mapping("DE")  # immutable MappingProxyType
 ```
 
 ---
 
 ## 💻 Command Line Tool
 
-Once installed, you also get the `morsecode` CLI:
+Once installed, you get the `morsecode-handler` CLI (the `morsecode_handler` alias is also installed):
 
 ```bash
 # Encode
-morsecode_handler encode "HELLO WORLD"
+morsecode-handler encode "HELLO WORLD"
 # .... . .-.. .-.. --- / .-- --- .-. .-.. -..
 
-# Decode
-morsecode_handler decode ".... . .-.. .-.. --- / .-- --- .-. .-.. -.."
-# HELLO WORLD
+# Decode (with optional lowercase output)
+morsecode-handler decode ".... . .-.. .-.. --- / .-- --- .-. .-.. -.." --lowercase
+# hello world
 
-# Lenient mode (replace unknown characters with '?')
-morsecode_handler encode "HELLO 🙂" --lenient
+# Lenient mode (replace or skip unknown characters)
+morsecode-handler encode "HELLO 🙂" --lenient --unknown "?"
 # .... . .-.. .-.. --- / ?
+
+# Pipe from stdin (or pass '-' as the argument)
+echo "SOS" | morsecode-handler encode
+# ... --- ...
+
+# List supported languages and check version
+morsecode-handler --list-languages
+morsecode-handler --version
 ```
 
 ---
 
 ## 🌍 Supported Languages
 
-This library supports **41 languages** across Latin, Cyrillic, Arabic, Hebrew, Greek, and Korean scripts.  
-We follow the **ISO 639-1 standard** for the two-letter language codes (e.g., `EN` for English, `FR` for French, `RU` for Russian).
+This library supports **40 languages** across Latin, Cyrillic, Arabic, Hebrew, Greek, and Korean (SKATS with Hangul syllable decomposition) scripts.  
+Language codes follow the **ISO 639-1 standard** (e.g., `EN` for English, `FR` for French, `RU` for Russian).
 
 | Code | Language     | Code | Language    | Code | Language    | Code | Language   |
 |------|--------------|------|-------------|------|-------------|------|------------|
@@ -88,34 +127,40 @@ We follow the **ISO 639-1 standard** for the two-letter language codes (e.g., `E
 
 ## ⚡ Features
 
-* 🔑 Encode and decode Morse code
-* 🎯 Strict mode (raise errors) or Lenient mode (skip unknowns)
-* 💻 CLI for quick terminal use
-* 🌍 Multi-language support via JSON dictionary
-* 🚀 **High Performance**: Features lazy-loaded data and `@functools.lru_cache` for maximum speed during bulk encoding/decoding.
+* 🔑 Encode and decode Morse code with full ITU-R M.1677-1 punctuation support
+* 🎯 Strict mode (raise typed exceptions) or Lenient mode (replace or skip unknowns)
+* 🔤 Lowercase decoding (`uppercase=False`) and customizable `letter_sep` / `word_sep`
+* 💻 CLI with stdin piping, `--lowercase`, `--unknown`, `--list-languages`, and `--version`
+* 🌍 40 languages via JSON dictionary with Korean Hangul decomposition and SKATS support
+* 🔍 Public introspection helpers (`supported_languages()`, `get_mapping()`)
+* 🚀 Lazy-loaded data with immutable `@functools.lru_cache`-backed mappings
+* 🏷️ PEP 561 `py.typed` marker and strict `mypy` type annotations
 * 📝 MIT licensed — free to use anywhere
 
 ---
 
 ## 🛠️ Development & Testing
 
-We welcome contributions! To set up the development environment, clone the repo and install the `dev` dependencies:
+We welcome contributions! Clone the repository and install the `dev` dependencies:
 
 ```bash
-git clone https://github.com/mricardo888/morsecode.git
+git clone https://github.com/mricardo888/morsecode-handler.git
 cd morsecode-handler
 pip install -e ".[dev]"
 ```
 
-Run the `pytest` suite to ensure everything is working correctly:
+Run tests, linting, formatting checks, and strict type-checking:
 
 ```bash
-pytest -v tests/
+pytest -v
+ruff check .
+ruff format --check .
+mypy morsecode_handler tests
 ```
 
 ---
 
 ## 📜 License
 
-Released under the MIT [License](LICENSE).
+Released under the MIT [License](LICENSE).  
 Created by **Ricardo** ([mricardo888](https://github.com/mricardo888)).
